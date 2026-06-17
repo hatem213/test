@@ -1,0 +1,1136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Ticket Performance Report</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="vendor/fflate.min.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
+  <script src="vendor/html2canvas.min.js"></script>
+  <style>
+    :root{
+      --bg:#f6f8fb; --card:#ffffff; --ink:#1f2937; --muted:#6b7280;
+      --line:#e5e7eb; --primary:#3b6fa6; --accent:#c0504d;
+      --green:#16a34a; --amber:#d97706; --shadow:0 1px 2px rgba(0,0,0,.05), 0 4px 12px rgba(15,23,42,.06);
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",Tahoma,Arial,sans-serif}
+    .wrap{max-width:1100px;margin:24px auto;padding:0 16px}
+    h1{margin:0 0 6px;font-size:22px}
+    h2{margin:0 0 12px;font-size:16px;color:var(--muted);font-weight:600}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:18px;margin-bottom:16px}
+    .row{display:flex;flex-wrap:wrap;gap:16px}
+    .col{flex:1 1 320px;min-width:280px}
+
+    /* Uploader */
+    .drop{
+      border:2px dashed #c8d2dd;border-radius:12px;padding:28px;text-align:center;background:#fff;
+      transition:all .15s ease;cursor:pointer;
+    }
+    .drop.dragover{border-color:var(--primary);background:#eef4fb}
+    .drop p{margin:8px 0;color:var(--muted)}
+    .btn{
+      display:inline-block;background:var(--primary);color:#fff;border:0;border-radius:6px;
+      padding:8px 14px;font-size:13px;cursor:pointer;text-decoration:none;
+    }
+    .btn.secondary{background:#fff;color:var(--ink);border:1px solid var(--line)}
+    .btn:hover{filter:brightness(.95)}
+    .controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:8px}
+    .field{display:flex;flex-direction:column;gap:4px}
+    .field label{font-size:12px;color:var(--muted)}
+    .field > input,.field > select{
+      padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:#fff;min-width:140px;
+    }
+    .multi-dropdown{position:relative;min-width:220px}
+    .multi-dropdown > button{
+      width:100%;padding:6px 34px 6px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;
+      background:#fff;color:var(--ink);text-align:left;cursor:pointer;position:relative;
+    }
+    .multi-dropdown > button::after{
+      content:"▼";position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--muted);
+    }
+    .multi-dropdown.open > button::after{content:"▲"}
+    .multi-menu{
+      position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:20;background:#fff;border:1px solid var(--line);
+      min-width:220px;border-radius:8px;box-shadow:var(--shadow);padding:8px;max-height:220px;overflow-y:auto;overflow-x:hidden;
+    }
+    .multi-actions{
+      display:flex;gap:8px;align-items:center;padding:4px 4px 8px;border-bottom:1px solid var(--line);margin-bottom:6px;
+    }
+    .multi-actions button{
+      border:0;background:none;padding:0;font-size:12px;color:var(--primary);cursor:pointer;
+    }
+    .multi-actions button:hover{text-decoration:underline}
+    .multi-option{
+      display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:6px 4px;border-radius:6px;cursor:pointer;width:100%;text-align:left;
+    }
+    .multi-option:hover{background:#f9fafb}
+    .multi-option input{margin:0;flex:0 0 auto}
+    .multi-option span{white-space:nowrap;flex:0 1 auto}
+    .multi-empty{padding:6px 4px;color:var(--muted);font-size:13px}
+
+    /* Report */
+    .report-title{font-size:26px;font-weight:700;margin:0 0 4px}
+    .summary{color:#374151;margin:0 0 18px}
+    .summary span{display:inline-block;margin-right:10px}
+    .sep{color:#cbd5e1;margin:0 8px}
+    .kpis{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0 18px}
+    .kpi{flex:1 1 160px;background:#f9fafb;border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+    .kpi .v{font-size:22px;font-weight:700}
+    .kpi .l{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+
+    .chart-box{position:relative;height:280px}
+    .chart-box.wide{height:320px}
+    .chart-title{text-align:center;font-weight:700;font-size:16px;margin:0 0 6px}
+
+    .muted{color:var(--muted)}
+    .hidden{display:none !important}
+
+    /* Print */
+    @media print{
+      body{background:#fff}
+      .no-print{display:none !important}
+      .wrap{margin:0;max-width:none}
+      .card{box-shadow:none;border-color:#ddd;page-break-inside:avoid}
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Uploader (hidden on print) -->
+  <div class="card no-print" id="uploader-card">
+    <h1>Ticket Performance Report Generator</h1>
+    <h2>Upload your HubSpot tickets export (.xlsx / .csv) to generate the report.</h2>
+
+    <div id="drop" class="drop">
+      <p><strong>Drag &amp; drop</strong> the Excel/CSV file here</p>
+      <p>— or —</p>
+      <p><button class="btn" type="button" id="pickBtn">Choose file</button></p>
+      <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden />
+      <p class="muted" id="fileName"></p>
+    </div>
+
+    <div class="controls" id="controls" style="display:none">
+      <div class="field">
+        <label for="customer">Client</label>
+        <select id="customer"></select>
+      </div>
+      <div class="field">
+        <label for="ticketStatus">Status</label>
+        <select id="ticketStatus"></select>
+      </div>
+      <div class="field hidden" id="serviceField">
+        <label for="serviceToggle">Service</label>
+        <div class="multi-dropdown" id="serviceDropdown">
+          <button type="button" id="serviceToggle" aria-haspopup="true" aria-expanded="false">All services</button>
+          <div class="multi-menu hidden" id="serviceMenu"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="dateFrom">Created from</label>
+        <input id="dateFrom" type="date" />
+      </div>
+      <div class="field">
+        <label for="dateTo">Created to</label>
+        <input id="dateTo" type="date" />
+      </div>
+      <div class="field" style="opacity:.5">
+        <label for="slaDays">Open ticket SLA (days)</label>
+        <input id="slaDays" type="number" min="1" value="5" disabled />
+      </div>
+      <div class="field">
+        <label for="slaWeekend">SLA weekend</label>
+        <select id="slaWeekend">
+          <option value="5,6" selected>Friday / Saturday</option>
+          <option value="6,0">Saturday / Sunday</option>
+          <option value="">No weekend exclusion</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button class="btn" id="generateBtn" type="button">Generate report</button>
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button class="btn secondary" id="resetBtn" type="button">Reset filters</button>
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button class="btn secondary" id="printBtn" type="button">Download report image</button>
+      </div>
+    </div>
+
+    <p class="muted" id="status" style="margin-top:10px"></p>
+  </div>
+
+  <!-- Report -->
+  <div id="report" class="hidden">
+    <div class="card">
+      <h1 class="report-title" id="reportTitle">Ticket Performance Overview</h1>
+      <p class="summary" id="summary"></p>
+      <div class="kpis" id="kpis"></div>
+
+      <div class="row">
+        <div class="col">
+          <p class="chart-title">Tickets</p>
+          <div class="chart-box"><canvas id="donut"></canvas></div>
+        </div>
+        <div class="col">
+          <p class="chart-title">Tickets</p>
+          <div class="chart-box"><canvas id="bar"></canvas></div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:18px">
+        <div class="col" style="flex:1 1 100%">
+          <p class="chart-title">Tickets by Category</p>
+          <div class="chart-box wide"><canvas id="catBar"></canvas></div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:18px">
+        <div class="col" style="flex:1 1 100%">
+          <p class="chart-title">Closed Tickets per User</p>
+          <div class="chart-box wide"><canvas id="userBar"></canvas></div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:18px">
+        <div class="col" style="flex:1 1 100%">
+          <p class="chart-title">Average Closing Time per User (business days)</p>
+          <div class="chart-box wide"><canvas id="avgCloseBar"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ---------- Helpers ---------- */
+const $ = (id) => document.getElementById(id);
+const setStatus = (m, isErr=false) => { const s=$('status'); s.textContent=m; s.style.color=isErr?'#b91c1c':'var(--muted)'; };
+
+const PALETTE = ['#3b6fa6','#c0504d','#9bbb59','#8064a2','#4bacc6','#f79646','#2c4d75','#7f6084','#5d7b9d','#a5a5a5'];
+
+let RAW_ROWS = [];       // parsed rows (objects keyed by header)
+let HEADERS = [];
+let COLS = {};           // detected column names (computed once per file)
+let charts = { donut:null, bar:null, catBar:null, userBar:null, avgCloseBar:null };
+
+/* Excel serial -> Date (always returns a valid Date, or null) */
+function excelSerialToDate(serial){
+  if (serial == null || serial === '') return null;
+  if (serial instanceof Date) return isNaN(serial.getTime()) ? null : serial;
+  const n = Number(serial);
+  if (!isFinite(n)) {
+    const d = new Date(serial);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  // 25569 = days between 1899-12-30 and 1970-01-01. Reject obviously invalid serials.
+  if (n < 1 || n > 60000) return null;
+  const d = new Date(Math.round((n - 25569) * 86400 * 1000));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function parseWeekendDays(value){
+  if (!value) return new Set();
+  return new Set(value.split(',').map(Number));
+}
+
+function weekendLabel(value){
+  if (value === '5,6') return 'Friday / Saturday';
+  if (value === '6,0') return 'Saturday / Sunday';
+  return 'None';
+}
+
+/* Business days between two dates, excluding the given weekend weekdays.
+   Closed-form O(1) computation (no day-by-day walk) so it stays fast even
+   when tickets span very long date ranges. Weekend days contribute 0. */
+function businessDaysBetween(startDate, endDate, weekendDays){
+  if (!startDate || !endDate || endDate <= startDate) return 0;
+  const DAY = 86400000;
+  const start = startDate.getTime();
+  const end   = endDate.getTime();
+
+  const sMid = new Date(startDate); sMid.setHours(0,0,0,0);
+  const eMid = new Date(endDate);   eMid.setHours(0,0,0,0);
+  const sMidT = sMid.getTime();
+  const eMidT = eMid.getTime();
+
+  if (sMidT === eMidT){
+    return weekendDays.has(startDate.getDay()) ? 0 : (end - start) / DAY;
+  }
+
+  let days = 0;
+  // Partial first day: from start to the next midnight.
+  const nextMid = new Date(sMid); nextMid.setDate(nextMid.getDate() + 1);
+  const nextMidT = nextMid.getTime();
+  if (!weekendDays.has(sMid.getDay())) days += (nextMidT - start) / DAY;
+  // Partial last day: from the last midnight to end.
+  if (!weekendDays.has(eMid.getDay())) days += (end - eMidT) / DAY;
+
+  // Whole days strictly between, counting only non-weekend ones.
+  const N = Math.round((eMidT - nextMidT) / DAY);
+  if (N > 0){
+    const w0 = nextMid.getDay();
+    let weekendCount = 0;
+    weekendDays.forEach(X => {
+      const r = ((X - w0) % 7 + 7) % 7;
+      if (r < N) weekendCount += Math.floor((N - r - 1) / 7) + 1;
+    });
+    days += (N - weekendCount);
+  }
+  return days;
+}
+
+/* Fast SLA test: stops as soon as the business-day total passes `limit`,
+   so long-lived tickets don't force a full day-by-day walk. */
+function businessDaysExceed(startDate, endDate, weekendDays, limit){
+  if (!startDate || !endDate || endDate <= startDate) return false;
+  let days = 0;
+  const cursor = new Date(startDate);
+
+  while (cursor < endDate){
+    const next = new Date(cursor);
+    next.setHours(24,0,0,0);
+    const segmentEnd = next < endDate ? next : endDate;
+
+    if (!weekendDays.has(cursor.getDay())){
+      days += (segmentEnd - cursor) / 86400000;
+      if (days > limit) return true;
+    }
+    cursor.setTime(segmentEnd.getTime());
+  }
+
+  return false;
+}
+
+function normHeader(h){ return String(h||'').trim().toLowerCase().replace(/\s+/g,' '); }
+
+function normServiceName(value){
+  return String(value || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function groupService(value){
+  const service = normServiceName(value);
+  if (!service) return '';
+  if (service === 'lms' || service === 'edushare' || service === 'edu share') return 'LMS';
+  if (service === 'lc' || service === 'l c') return 'LC';
+  if (
+    service === 'al manhal' ||
+    service === 'almanhal' ||
+    service === 'student portal' ||
+    service === 'accounts management' ||
+    service === 'time attendance' ||
+    service === 'sis'
+  ) return 'SIS';
+  if (
+    service === 'mcgraw hill' ||
+    service === 'matific' ||
+    service === 'external provider'
+  ) return 'External Provider';
+  return 'Others';
+}
+
+const SERVICE_FILTER_ORDER = ['SIS', 'LMS', 'LC', 'External Provider', 'Others'];
+
+function compareServiceGroups(a, b){
+  const ai = SERVICE_FILTER_ORDER.indexOf(a);
+  const bi = SERVICE_FILTER_ORDER.indexOf(b);
+  const ax = ai === -1 ? Number.MAX_SAFE_INTEGER : ai;
+  const bx = bi === -1 ? Number.MAX_SAFE_INTEGER : bi;
+  return ax === bx ? a.localeCompare(b) : ax - bx;
+}
+
+/* Find best-match column name */
+function findCol(headers, candidates){
+  const norm = headers.map(normHeader);
+  for (const cand of candidates){
+    const idx = norm.indexOf(normHeader(cand));
+    if (idx !== -1) return headers[idx];
+  }
+  for (const cand of candidates){
+    const c = normHeader(cand);
+    const idx = norm.findIndex(h => h.includes(c));
+    if (idx !== -1) return headers[idx];
+  }
+  return null;
+}
+
+const CLOSED_STATUSES = new Set(['closed','resolved','done','completed']);
+const isTruthyFlag = v => v === true || ['true','yes','1','y'].includes(String(v).trim().toLowerCase());
+
+function decodeXml(s){
+  if (s.indexOf('&') === -1) return s;
+  return s.replace(/&lt;/g,'<').replace(/&gt;/g,'>')
+          .replace(/&quot;/g,'"').replace(/&apos;/g,"'")
+          .replace(/&#x([0-9a-fA-F]+);/g, (_,h)=>String.fromCodePoint(parseInt(h,16)))
+          .replace(/&#(\d+);/g, (_,n)=>String.fromCodePoint(+n))
+          .replace(/&amp;/g,'&');
+}
+
+/* Convert a cell reference like "AB12" to a zero-based column index. */
+function colToIdx(ref){
+  let n = 0;
+  for (let i=0;i<ref.length;i++){ const c=ref.charCodeAt(i); if(c>=65&&c<=90) n=n*26+(c-64); else break; }
+  return n - 1;
+}
+
+/* Read the value of an attribute (e.g. r="A2", t="s") from a cell's attr string. */
+function attrVal(attrs, name){
+  const k = ' '+name+'="'; const a = attrs.indexOf(k); if (a === -1) return null;
+  const s = a + k.length; const e = attrs.indexOf('"', s); return attrs.slice(s, e);
+}
+
+/* First <v> value inside a cell body. */
+function firstV(inner, P){
+  const a = inner.indexOf('<'+P+'v'); if (a === -1) return null;
+  const gt = inner.indexOf('>', a); if (inner.charCodeAt(gt-1) === 47) return '';
+  const e = inner.indexOf('</'+P+'v>', gt+1); return inner.slice(gt+1, e);
+}
+
+/* Concatenate all <t> runs inside a cell body (inline / rich strings). */
+function concatT(inner, P){
+  const open = '<'+P+'t'; const close = '</'+P+'t>'; let out = ''; let i = 0;
+  while (true){
+    const a = inner.indexOf(open, i); if (a === -1) break;
+    const gt = inner.indexOf('>', a);
+    if (inner.charCodeAt(gt-1) === 47){ i = gt+1; continue; }
+    const e = inner.indexOf(close, gt+1); out += inner.slice(gt+1, e); i = e + close.length;
+  }
+  return out;
+}
+
+function parseSharedStrings(xml){
+  const out = [];
+  const siRe = /<(?:x:)?si\b[^>]*>([\s\S]*?)<\/(?:x:)?si>|<(?:x:)?si\s*\/>/g;
+  const tRe = /<(?:x:)?t\b[^>]*>([\s\S]*?)<\/(?:x:)?t>|<(?:x:)?t\s*\/>/g;
+  let m;
+  while ((m = siRe.exec(xml))){
+    if (m[1] === undefined){ out.push(''); continue; }
+    let s = ''; let t; tRe.lastIndex = 0;
+    while ((t = tRe.exec(m[1]))) s += (t[1] !== undefined ? t[1] : '');
+    out.push(decodeXml(s));
+  }
+  return out;
+}
+
+/* Generic, fast XLSX reader. Handles shared strings, inline strings, numbers,
+   and both r-referenced (possibly sparse) and positional cells, with or without
+   an "x:" namespace prefix. Works for any file size and is several times faster
+   than SheetJS on large sheets. Returns {rows, headers} or null when the input
+   isn't a parseable .xlsx (e.g. CSV / legacy .xls), so the caller can fall back. */
+function parseXlsxFast(arrayBuffer){
+  if (typeof fflate === 'undefined') return null;
+  let unz;
+  try {
+    unz = fflate.unzipSync(new Uint8Array(arrayBuffer),
+      { filter: f => f.name === 'xl/worksheets/sheet1.xml' || f.name === 'xl/sharedStrings.xml' });
+  } catch(e){ return null; }
+
+  const sb = unz['xl/worksheets/sheet1.xml']; if (!sb) return null;
+  const dec = new TextDecoder('utf-8');
+  const xml = dec.decode(sb);
+  const sst = unz['xl/sharedStrings.xml'] ? parseSharedStrings(dec.decode(unz['xl/sharedStrings.xml'])) : [];
+
+  const P = xml.indexOf('<x:sheetData') !== -1 ? 'x:'
+          : (xml.indexOf('<sheetData') !== -1 ? '' : null);
+  if (P === null) return null;
+  const sdStart = xml.indexOf('<'+P+'sheetData');
+  const bodyStart = xml.indexOf('>', sdStart) + 1;
+  const sdEnd = xml.indexOf('</'+P+'sheetData', bodyStart);
+  if (sdEnd === -1) return null;
+  const body = xml.slice(bodyStart, sdEnd);
+
+  const rowRe  = new RegExp('<'+P+'row\\b[^>]*>([\\s\\S]*?)</'+P+'row>','g');
+  const cellRe = new RegExp('<'+P+'c\\b([^>]*?)(?:/>|>([\\s\\S]*?)</'+P+'c>)','g');
+
+  function cellValue(attrs, inner){
+    if (inner == null) return '';
+    const t = attrVal(attrs, 't');
+    if (t === 's'){ const v = firstV(inner, P); return v == null ? '' : (sst[+v] !== undefined ? sst[+v] : ''); }
+    if (t === 'inlineStr'){ return decodeXml(concatT(inner, P)); }
+    if (t === 'str'){ const v = firstV(inner, P); return v == null ? '' : decodeXml(v); }
+    if (t === 'b'){ return firstV(inner, P) === '1' ? 'TRUE' : 'FALSE'; }
+    if (t === 'e'){ const v = firstV(inner, P); return v == null ? '' : decodeXml(v); }
+    const v = firstV(inner, P);
+    if (v == null || v === '') return '';
+    const num = +v; return isNaN(num) ? decodeXml(v) : num;
+  }
+
+  let headers = null; const rows = []; let mr;
+  while ((mr = rowRe.exec(body))){
+    const rowInner = mr[1]; let mc; let col = -1; const cells = {}; let maxCol = -1;
+    cellRe.lastIndex = 0;
+    while ((mc = cellRe.exec(rowInner))){
+      const ref = attrVal(mc[1], 'r');
+      col = ref ? colToIdx(ref) : col + 1;
+      cells[col] = cellValue(mc[1], mc[2] === undefined ? null : mc[2]);
+      if (col > maxCol) maxCol = col;
+    }
+    if (!headers){
+      headers = [];
+      for (let c=0;c<=maxCol;c++){
+        headers[c] = (cells[c] != null && String(cells[c]).trim() !== '') ? String(cells[c]) : ('Column'+(c+1));
+      }
+      continue;
+    }
+    const obj = {};
+    for (let c=0;c<headers.length;c++){ const val = cells[c]; obj[headers[c]] = (val === undefined) ? '' : val; }
+    rows.push(obj);
+  }
+  if (!headers) return null;
+  return { rows, headers };
+}
+
+/* ---------- Parsing ---------- */
+function parseWorkbook(arrayBuffer){
+  let rows, headers;
+  const fast = parseXlsxFast(arrayBuffer);
+  if (fast && fast.rows.length){
+    rows = fast.rows; headers = fast.headers;
+    console.log('[ticket-report] fast parser:', rows.length, 'rows');
+  } else {
+    // Fallback for CSV / legacy .xls / unusual workbooks.
+    const wb = XLSX.read(arrayBuffer, { type:'array', cellDates:false, dense:true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    rows = XLSX.utils.sheet_to_json(ws, { defval:'', raw:true });
+    headers = rows.length ? Object.keys(rows[0]) : [];
+  }
+  RAW_ROWS = rows;
+  HEADERS = headers;
+  detectColumns();
+  prepRows();
+  return rows;
+}
+
+/* Ivanti exports use a distinctive header set (Task ID / OwnerTeam / etc).
+   For those, the "Closed Tickets per User" chart is limited to the support
+   team below; users are matched by a name fragment so variant spellings
+   (e.g. shaimaa/shimaa, abdel-raheem/abdelrahem) still match. */
+const IVANTI_USER_KEYWORDS = ['gouda','hatem','bahr','walaa','shaimaa','shimaa','abdelrah'];
+let IS_IVANTI = false;
+
+function isIvantiHeaders(){
+  const norm = HEADERS.map(normHeader);
+  return ['task id','ownerteam','parent_category','is breached']
+    .some(h => norm.includes(h));
+}
+
+function isAllowedIvantiUser(user){
+  // Strip punctuation so dotted / hyphenated logins match cleanly
+  // (e.g. "Mohamed.Abdel-Raheem" -> "mohamedabdelraheem").
+  const u = String(user||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  return IVANTI_USER_KEYWORDS.some(k => u.includes(k));
+}
+
+/* Deactivated / deleted accounts (e.g. "Jane Doe (Deactivated User)" or
+   "...@deleteduser") should not appear in the per-user charts. */
+function isDeactivatedUser(user){
+  const u = String(user||'').toLowerCase();
+  return u.includes('deactivated') || u.includes('deleteduser') || u.includes('deleted user');
+}
+
+/* Detect the columns once per file (instead of on every render). */
+function detectColumns(){
+  COLS = {
+    status:   findCol(HEADERS, ['Ticket status','Status']),
+    category: findCol(HEADERS, ['Category (Itworx)','Category']),
+    customer: findCol(HEADERS, ['CS Customer','Customer','Company']),
+    service:  findCol(HEADERS, ['Service','Service Name']),
+    create:   findCol(HEADERS, ['Create date','Created date','Create Date','Created On','Created']),
+    close:    findCol(HEADERS, ['Close date','Closed date','Completed On','Closed']),
+    owner:    findCol(HEADERS, ['Ticket owner','Owner','Assigned to','Assignee','Agent']),
+    l2owner:  findCol(HEADERS, ['L2 Owner','L2Owner','Level 2 Owner','L2 Assignee']),
+    modified: findCol(HEADERS, ['Modified by','Last modified by','Updated by','Last activity by']),
+    breached: findCol(HEADERS, ['Is Breached','Breached','SLA Breached'])
+  };
+  // User assigned to the ticket: prefer "Modified By", then "L2 Owner",
+  // then the generic owner column.
+  COLS.user = COLS.modified || COLS.l2owner || COLS.owner;
+  IS_IVANTI = isIvantiHeaders();
+}
+
+/* Pre-parse the expensive fields (dates, normalized status) one time so that
+   filtering/recomputing on large files stays fast. Cached on each row under _. */
+function prepRows(){
+  const c = COLS;
+  for (let i = 0; i < RAW_ROWS.length; i++){
+    const r = RAW_ROWS[i];
+    const statusRaw = c.status ? String(r[c.status] == null ? '' : r[c.status]).trim() : '';
+    r._ = {
+      sRaw: statusRaw,
+      s: statusRaw.toLowerCase(),
+      created: c.create ? excelSerialToDate(r[c.create]) : null,
+      closed:  c.close  ? excelSerialToDate(r[c.close])  : null,
+      cust: c.customer ? String(r[c.customer] == null ? '' : r[c.customer]).trim() : '',
+      serviceRaw: c.service ? String(r[c.service] == null ? '' : r[c.service]).trim() : '',
+      service: c.service ? groupService(r[c.service]) : '',
+      cat:  c.category ? String(r[c.category] == null ? '' : r[c.category]).trim() : '',
+      user: c.user ? (String(r[c.user] == null ? '' : r[c.user]).trim() || 'Unassigned') : 'Unassigned',
+      breached: c.breached ? isTruthyFlag(r[c.breached]) : false
+    };
+  }
+}
+
+function fillSelect(sel, values, allLabel){
+  sel.innerHTML = '';
+  const optAll = document.createElement('option');
+  optAll.value = ''; optAll.textContent = allLabel;
+  sel.appendChild(optAll);
+  [...values].sort((a,b) => a.localeCompare(b)).forEach(v => {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = v;
+    sel.appendChild(o);
+  });
+}
+
+function fillServiceFilter(values){
+  const menu = $('serviceMenu');
+  menu.innerHTML = '';
+  const items = [...values].sort(compareServiceGroups);
+  if (!items.length){
+    const empty = document.createElement('div');
+    empty.className = 'multi-empty';
+    empty.textContent = 'No services found';
+    menu.appendChild(empty);
+    updateServiceToggleLabel();
+    return;
+  }
+  const actions = document.createElement('div');
+  actions.className = 'multi-actions';
+
+  const selectAllBtn = document.createElement('button');
+  selectAllBtn.type = 'button';
+  selectAllBtn.id = 'serviceSelectAll';
+  selectAllBtn.textContent = 'Select all';
+
+  const clearAllBtn = document.createElement('button');
+  clearAllBtn.type = 'button';
+  clearAllBtn.id = 'serviceClearAll';
+  clearAllBtn.textContent = 'Clear all';
+
+  actions.appendChild(selectAllBtn);
+  actions.appendChild(clearAllBtn);
+  menu.appendChild(actions);
+
+  items.forEach(v => {
+    const label = document.createElement('label');
+    label.className = 'multi-option';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = v;
+    input.dataset.serviceFilter = 'true';
+    const text = document.createElement('span');
+    text.textContent = v;
+    label.appendChild(input);
+    label.appendChild(text);
+    menu.appendChild(label);
+  });
+  updateServiceToggleLabel();
+}
+
+function getSelectedServices(){
+  return Array.from(document.querySelectorAll('#serviceMenu input[data-service-filter="true"]:checked'))
+    .map(input => input.value);
+}
+
+function updateServiceToggleLabel(){
+  const selected = getSelectedServices();
+  $('serviceToggle').textContent = !selected.length
+    ? 'All services'
+    : selected.length <= 2
+      ? selected.join(', ')
+      : `${selected.length} services selected`;
+}
+
+function setServiceDropdownOpen(isOpen){
+  $('serviceDropdown').classList.toggle('open', isOpen);
+  $('serviceMenu').classList.toggle('hidden', !isOpen);
+  $('serviceToggle').setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
+function clearServiceSelection(){
+  document.querySelectorAll('#serviceMenu input[data-service-filter="true"]').forEach(input => {
+    input.checked = false;
+  });
+  updateServiceToggleLabel();
+}
+
+function selectAllServices(){
+  document.querySelectorAll('#serviceMenu input[data-service-filter="true"]').forEach(input => {
+    input.checked = true;
+  });
+  updateServiceToggleLabel();
+}
+
+function populateFilters(){
+  const customers = new Set();
+  const services  = new Set();
+  const statuses  = new Set();
+  let minDate = null, maxDate = null;
+
+  RAW_ROWS.forEach(r => {
+    const m = r._;
+    if (COLS.customer && m.cust) customers.add(m.cust);
+    if (COLS.service && m.service) services.add(m.service);
+    if (COLS.status && m.sRaw) statuses.add(m.sRaw);
+    if (COLS.create && m.created){
+      if (!minDate || m.created < minDate) minDate = m.created;
+      if (!maxDate || m.created > maxDate) maxDate = m.created;
+    }
+  });
+
+  fillSelect($('customer'),     customers, 'All clients');
+  fillSelect($('ticketStatus'), statuses,  'All statuses');
+  fillServiceFilter(services);
+  if (customers.size === 1) $('customer').value = [...customers][0];
+  $('serviceField').classList.toggle('hidden', !COLS.service);
+  if (!COLS.service) setServiceDropdownOpen(false);
+
+  const safeFmt = d => {
+    try { return d && !isNaN(d.getTime()) ? d.toISOString().slice(0,10) : ''; }
+    catch(_) { return ''; }
+  };
+  const from = $('dateFrom'), to = $('dateTo');
+  const minStr = safeFmt(minDate), maxStr = safeFmt(maxDate);
+  if (minStr){ from.min = minStr; to.min = minStr; }
+  if (maxStr){ from.max = maxStr; to.max = maxStr; }
+  from.value = ''; to.value = '';
+
+  console.log('[ticket-report] detected columns:', COLS);
+  console.log('[ticket-report] filter counts:',
+    { clients: customers.size, services: services.size, statuses: statuses.size, dateRange: [minStr, maxStr] });
+  if (!COLS.status){
+    setStatus(`Warning: no "Ticket status" / "Status" column was found in the file. Available headers: ${HEADERS.join(', ')}`, true);
+  }
+}
+
+/* ---------- Report computation ---------- */
+function computeReport(){
+  const colBreached = COLS.breached;
+
+  const customer = $('customer').value;
+  const serviceFilters = getSelectedServices();
+  const statusF  = $('ticketStatus').value;
+  const dateFrom = $('dateFrom').value ? new Date($('dateFrom').value + 'T00:00:00') : null;
+  const dateTo   = $('dateTo').value   ? new Date($('dateTo').value   + 'T23:59:59') : null;
+  const slaDays  = Math.max(1, Number($('slaDays').value)||3);
+  const slaWeekend = $('slaWeekend').value;
+  const weekendDays = parseWeekendDays(slaWeekend);
+
+  let rows = RAW_ROWS;
+  if (customer && COLS.customer){
+    rows = rows.filter(r => r._.cust === customer);
+  }
+  if (serviceFilters.length && COLS.service){
+    const selectedServices = new Set(serviceFilters);
+    rows = rows.filter(r => selectedServices.has(r._.service));
+  }
+  if (statusF && COLS.status){
+    rows = rows.filter(r => r._.sRaw === statusF);
+  }
+  if ((dateFrom || dateTo) && COLS.create){
+    rows = rows.filter(r => {
+      const d = r._.created;
+      if (!d) return false;
+      if (dateFrom && d < dateFrom) return false;
+      if (dateTo   && d > dateTo)   return false;
+      return true;
+    });
+  }
+
+  const total = rows.length;
+
+  // Single pass over the filtered rows for all aggregates (fast on big files).
+  const now = new Date();
+  const useFlag = !!colBreached;
+  let closedResolved = 0;
+  let slaBreached = 0;
+  const catCounts = {};
+  const userClosedCounts = {};
+  // Average closing time per user: accumulate total business days + count of
+  // closed tickets that have both a valid create and close date.
+  const userCloseDays = {};   // user -> summed business days
+  const userCloseN    = {};   // user -> number of tickets counted
+
+  for (let i = 0; i < rows.length; i++){
+    const m = rows[i]._;
+    const isClosed = CLOSED_STATUSES.has(m.s);
+    if (isClosed) closedResolved++;
+
+    // SLA breached: trust an explicit flag, otherwise compute from handling time.
+    if (useFlag){
+      if (m.breached) slaBreached++;
+    } else if (m.created){
+      const endDate = isClosed ? (m.closed || now) : now;
+      if (businessDaysExceed(m.created, endDate, weekendDays, slaDays)) slaBreached++;
+    }
+
+    if (m.cat) catCounts[m.cat] = (catCounts[m.cat]||0) + 1;
+    if (isClosed){
+      userClosedCounts[m.user] = (userClosedCounts[m.user]||0) + 1;
+      if (m.created && m.closed && m.closed > m.created){
+        userCloseDays[m.user] = (userCloseDays[m.user]||0) + businessDaysBetween(m.created, m.closed, weekendDays);
+        userCloseN[m.user]    = (userCloseN[m.user]||0) + 1;
+      }
+    }
+  }
+
+  // Top 10 categories ordered descending (largest bar at the top).
+  const topCats = Object.entries(catCounts)
+    .sort((a,b) => b[1]-a[1])
+    .slice(0, 10);
+  const totalCats = topCats.length;
+
+  let userClosed = Object.entries(userClosedCounts)
+    .filter(([u]) => !isDeactivatedUser(u))
+    .sort((a,b) => b[1]-a[1]);
+  // For Ivanti files, restrict the per-user chart to the support team.
+  if (IS_IVANTI){
+    userClosed = userClosed.filter(([u]) => isAllowedIvantiUser(u));
+  }
+
+  // Average closing time list follows the exact same users/order as userClosed.
+  // If a user has no valid create+close pair in the filtered set, show 0.
+  const userAvgClose = userClosed.map(([u]) => {
+    const n = userCloseN[u] || 0;
+    const avg = n ? (userCloseDays[u] / n) : 0;
+    return [u, avg, n];
+  });
+
+  return {
+    customer, serviceFilters, statusF, dateFrom, dateTo, slaWeekend,
+    total, closedResolved, slaBreached, topCats, totalCats, userClosed, userAvgClose,
+    breachedFromColumn: !!colBreached
+  };
+}
+
+/* ---------- Rendering ---------- */
+function destroyCharts(){
+  Object.values(charts).forEach(c => c && c.destroy());
+  charts = { donut:null, bar:null, catBar:null, userBar:null, avgCloseBar:null };
+}
+
+/* Value labels for horizontal bars. Draws the value to the right of the bar,
+   but flips it inside the bar (white text) when it would overflow the chart
+   area — so the largest bar's value is never clipped. */
+function drawHValueLabels(chart){
+  const { ctx, chartArea } = chart;
+  ctx.save();
+  ctx.font = 'bold 13px Segoe UI';
+  ctx.textBaseline = 'middle';
+  chart.data.datasets.forEach((ds,i)=>{
+    chart.getDatasetMeta(i).data.forEach((bar,idx)=>{
+      const txt = String(ds.data[idx]);
+      const w = ctx.measureText(txt).width;
+      if (bar.x + 6 + w <= chartArea.right){
+        ctx.fillStyle = '#111';
+        ctx.textAlign = 'left';
+        ctx.fillText(txt, bar.x + 6, bar.y);
+      } else {
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'right';
+        ctx.fillText(txt, Math.max(chartArea.left + 4 + w, bar.x - 6), bar.y);
+      }
+    });
+  });
+  ctx.restore();
+}
+
+/* Value labels for vertical bars, clamped so the top bar's value stays
+   inside the chart area instead of being cut off above it. */
+function drawVValueLabels(chart){
+  const { ctx, chartArea } = chart;
+  ctx.save();
+  ctx.font = 'bold 14px Segoe UI';
+  ctx.textAlign = 'center';
+  chart.data.datasets.forEach((ds,i)=>{
+    chart.getDatasetMeta(i).data.forEach((bar,idx)=>{
+      const txt = String(ds.data[idx]);
+      if (bar.y - 6 >= chartArea.top + 12){
+        ctx.fillStyle = '#111';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(txt, bar.x, bar.y - 6);
+      } else {
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'top';
+        ctx.fillText(txt, bar.x, bar.y + 6);
+      }
+    });
+  });
+  ctx.restore();
+}
+
+function renderReport(){
+  const data = computeReport();
+
+  $('reportTitle').textContent =
+    'Ticket Performance Overview' + (data.customer ? ' – ' + data.customer : '');
+
+  const fmtD = d => d ? d.toISOString().slice(0,10) : '';
+  const filterBits = [];
+  if (data.customer) filterBits.push(`<strong>Client:</strong> ${data.customer}`);
+  if (data.serviceFilters.length){
+    const serviceLabel = data.serviceFilters.length <= 3
+      ? data.serviceFilters.join(', ')
+      : `${data.serviceFilters.length} selected`;
+    filterBits.push(`<strong>Service:</strong> ${serviceLabel}`);
+  }
+  if (data.statusF)  filterBits.push(`<strong>Status:</strong> ${data.statusF}`);
+  if (data.dateFrom || data.dateTo){
+    filterBits.push(`<strong>Created:</strong> ${fmtD(data.dateFrom) || '…'} → ${fmtD(data.dateTo) || '…'}`);
+  }
+  if (data.breachedFromColumn){
+    filterBits.push(`<strong>SLA breach source:</strong> file "Is Breached" flag`);
+  } else {
+    filterBits.push(`<strong>SLA weekend excluded:</strong> ${weekendLabel(data.slaWeekend)}`);
+  }
+  const filterLine = filterBits.length
+    ? `<div class="muted" style="margin-bottom:6px">${filterBits.join('<span class="sep">|</span>')}</div>`
+    : '';
+
+  $('summary').innerHTML =
+    filterLine +
+    `<span><strong>Total Tickets:</strong> ${data.total}</span><span class="sep">|</span>` +
+    `<span><strong>Closed / Resolved:</strong> ${data.closedResolved}</span><span class="sep">|</span>` +
+    `<span><strong>SLA Breached:</strong> ${data.slaBreached}</span>`;
+
+  $('kpis').innerHTML = `
+    <div class="kpi"><div class="v">${data.total}</div><div class="l">Total tickets</div></div>
+    <div class="kpi"><div class="v" style="color:var(--green)">${data.closedResolved}</div><div class="l">Closed / Resolved</div></div>
+    <div class="kpi"><div class="v" style="color:var(--amber)">${data.slaBreached}</div><div class="l">SLA breached</div></div>
+    <div class="kpi"><div class="v">${data.total - data.closedResolved}</div><div class="l">Open / In Progress</div></div>
+  `;
+
+  destroyCharts();
+
+  // Donut: Closed/Resolved vs Others
+  const others = Math.max(0, data.total - data.closedResolved);
+  charts.donut = new Chart($('donut'), {
+    type:'doughnut',
+    data:{
+      labels:['Other','Closed / Resolved'],
+      datasets:[{ data:[others, data.closedResolved], backgroundColor:['#3b6fa6','#c0504d'], borderWidth:0 }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false, cutout:'62%',
+      plugins:{ legend:{ position:'bottom' } }
+    }
+  });
+
+  // Bar: Total vs Closed/Resolved
+  charts.bar = new Chart($('bar'), {
+    type:'bar',
+    data:{
+      labels:['Total Tickets','Closed / Resolved'],
+      datasets:[{
+        data:[data.total, data.closedResolved],
+        backgroundColor:['#3b6fa6','#c0504d'],
+        borderWidth:0
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      layout:{ padding:{ top:24 } },
+      plugins:{ legend:{ display:false }, tooltip:{ enabled:true },
+                datalabels:false },
+      scales:{ y:{ beginAtZero:true, grace:'8%', ticks:{ precision:0 } } }
+    },
+    plugins:[{ id:'valueLabels', afterDatasetsDraw: drawVValueLabels }]
+  });
+
+  // Horizontal bar by category — auto-size height so all bars stay readable
+  const labels = data.topCats.map(([k]) => k);
+  const values = data.topCats.map(([,v]) => v);
+  const colors = labels.map((_,i) => PALETTE[(labels.length - 1 - i) % PALETTE.length]);
+  const catBox = $('catBar').parentElement;
+  catBox.style.height = Math.max(280, labels.length * 26 + 60) + 'px';
+  charts.catBar = new Chart($('catBar'), {
+    type:'bar',
+    data:{ labels, datasets:[{ data:values, backgroundColor:colors, borderWidth:0 }] },
+    options:{
+      indexAxis:'y',
+      responsive:true, maintainAspectRatio:false,
+      layout:{ padding:{ right:36 } },
+      plugins:{ legend:{ display:false } },
+      scales:{ x:{ beginAtZero:true, grace:'5%', ticks:{ precision:0 } } }
+    },
+    plugins:[{ id:'valueLabelsH', afterDatasetsDraw: drawHValueLabels }]
+  });
+
+  // Horizontal bar: closed tickets per user
+  const userLabels = data.userClosed.map(([k]) => k);
+  const userValues = data.userClosed.map(([,v]) => v);
+  const userColors = userLabels.map((_,i) => PALETTE[(userLabels.length - 1 - i) % PALETTE.length]);
+  const userBox = $('userBar').parentElement;
+  userBox.style.height = Math.max(280, userLabels.length * 26 + 60) + 'px';
+  charts.userBar = new Chart($('userBar'), {
+    type:'bar',
+    data:{ labels:userLabels, datasets:[{ data:userValues, backgroundColor:userColors, borderWidth:0 }] },
+    options:{
+      indexAxis:'y',
+      responsive:true, maintainAspectRatio:false,
+      layout:{ padding:{ right:36 } },
+      plugins:{ legend:{ display:false } },
+      scales:{ x:{ beginAtZero:true, grace:'5%', ticks:{ precision:0 } } }
+    },
+    plugins:[{ id:'valueLabelsUser', afterDatasetsDraw: drawHValueLabels }]
+  });
+
+  // Horizontal bar: average closing time per user (business days)
+  const avgLabels = data.userAvgClose.map(([u]) => u);
+  const avgValues = data.userAvgClose.map(([,d]) => Math.round(d * 10) / 10);
+  const avgCounts = data.userAvgClose.map(([,,n]) => n);
+  const avgColors = avgLabels.map((_,i) => PALETTE[(avgLabels.length - 1 - i) % PALETTE.length]);
+  const avgBox = $('avgCloseBar').parentElement;
+  avgBox.style.height = Math.max(280, avgLabels.length * 26 + 60) + 'px';
+  charts.avgCloseBar = new Chart($('avgCloseBar'), {
+    type:'bar',
+    data:{ labels:avgLabels, datasets:[{ data:avgValues, backgroundColor:avgColors, borderWidth:0 }] },
+    options:{
+      indexAxis:'y',
+      responsive:true, maintainAspectRatio:false,
+      layout:{ padding:{ right:36 } },
+      plugins:{
+        legend:{ display:false },
+        tooltip:{ callbacks:{ label:(c)=>`${c.parsed.x} business days avg (${avgCounts[c.dataIndex]} tickets)` } }
+      },
+      scales:{ x:{ beginAtZero:true, grace:'5%', title:{ display:true, text:'Business days' } } }
+    },
+    plugins:[{ id:'valueLabelsAvg', afterDatasetsDraw: drawHValueLabels }]
+  });
+
+  $('report').classList.remove('hidden');
+}
+
+/* ---------- File handling ---------- */
+function handleFile(file){
+  if (!file){ return; }
+  $('fileName').textContent = file.name;
+  setStatus('Reading file...');
+  const reader = new FileReader();
+  reader.onerror = () => setStatus('Failed to read file.', true);
+  reader.onload = (e) => {
+    try{
+      parseWorkbook(e.target.result);
+      if (!RAW_ROWS.length){ setStatus('No rows found in the sheet.', true); return; }
+      populateFilters();
+      $('controls').style.display = 'flex';
+      const clientCount = $('customer').options.length - 1;
+      const statusCount = $('ticketStatus').options.length - 1;
+      const serviceCount = document.querySelectorAll('#serviceMenu input[data-service-filter="true"]').length;
+      const serviceText = COLS.service ? `, ${serviceCount} service groups` : '';
+      setStatus(`Loaded ${RAW_ROWS.length} rows. Detected ${clientCount} clients${serviceText} and ${statusCount} statuses. Adjust filters as needed.`);
+      renderReport();
+    } catch(err){
+      console.error(err);
+      setStatus('Could not parse the file: ' + err.message, true);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* ---------- Wire-up ---------- */
+document.addEventListener('DOMContentLoaded', () => {
+  const drop = $('drop'), input = $('file');
+  const serviceDropdown = $('serviceDropdown');
+  const serviceToggle = $('serviceToggle');
+  const serviceMenu = $('serviceMenu');
+  $('pickBtn').addEventListener('click', () => input.click());
+  drop.addEventListener('click', (e) => { if (e.target.id !== 'pickBtn') input.click(); });
+  input.addEventListener('change', (e) => handleFile(e.target.files[0]));
+  ['dragenter','dragover'].forEach(evt => drop.addEventListener(evt, (e)=>{ e.preventDefault(); drop.classList.add('dragover'); }));
+  ['dragleave','drop'].forEach(evt => drop.addEventListener(evt, (e)=>{ e.preventDefault(); drop.classList.remove('dragover'); }));
+  drop.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
+
+  $('generateBtn').addEventListener('click', renderReport);
+  ['customer','ticketStatus','dateFrom','dateTo','slaDays','slaWeekend'].forEach(id =>
+    $(id).addEventListener('change', renderReport)
+  );
+  serviceToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setServiceDropdownOpen(serviceMenu.classList.contains('hidden'));
+  });
+  serviceMenu.addEventListener('click', (e) => e.stopPropagation());
+  serviceMenu.addEventListener('click', (e) => {
+    if (e.target.id === 'serviceSelectAll'){
+      selectAllServices();
+      renderReport();
+      return;
+    }
+    if (e.target.id === 'serviceClearAll'){
+      clearServiceSelection();
+      renderReport();
+    }
+  });
+  serviceMenu.addEventListener('change', (e) => {
+    if (!e.target.matches('input[data-service-filter="true"]')) return;
+    updateServiceToggleLabel();
+    renderReport();
+  });
+  document.addEventListener('click', (e) => {
+    if (!serviceDropdown.contains(e.target)) setServiceDropdownOpen(false);
+  });
+  $('resetBtn').addEventListener('click', () => {
+    $('customer').value = '';
+    $('ticketStatus').value = '';
+    clearServiceSelection();
+    setServiceDropdownOpen(false);
+    $('dateFrom').value = '';
+    $('dateTo').value   = '';
+    $('slaDays').value  = 5;
+    $('slaWeekend').value = '5,6';
+    renderReport();
+  });
+  $('printBtn').addEventListener('click', downloadReportImage);
+});
+
+/* Capture the report card as a PNG and download it. */
+async function downloadReportImage(){
+  const node = $('report');
+  if (!node || node.classList.contains('hidden')){
+    setStatus('Generate a report first, then download the image.', true);
+    return;
+  }
+  if (typeof html2canvas === 'undefined'){
+    setStatus('Image library failed to load.', true);
+    return;
+  }
+  const btn = $('printBtn');
+  const prevLabel = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Preparing image…';
+  try {
+    const canvas = await html2canvas(node, {
+      backgroundColor: '#ffffff',
+      scale: Math.min(2, window.devicePixelRatio || 1),
+      useCORS: true,
+      logging: false
+    });
+    const client = ($('customer').value || 'all-clients').replace(/[^a-z0-9]+/gi,'-').toLowerCase();
+    const stamp = new Date().toISOString().slice(0,10);
+    const link = document.createElement('a');
+    link.download = `ticket-report-${client}-${stamp}.png`;
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setStatus('Report image downloaded.');
+  } catch(err){
+    console.error(err);
+    setStatus('Could not generate the image: ' + err.message, true);
+  } finally {
+    btn.disabled = false; btn.textContent = prevLabel;
+  }
+}
+</script>
+</body>
+</html>
